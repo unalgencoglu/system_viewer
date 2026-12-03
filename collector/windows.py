@@ -169,6 +169,7 @@ def get_process_detail(pid):
                 "rss": mem.rss,
                 "vms": mem.vms,
                 "start_time": p.create_time(),
+                "open_files": safe(p.num_handles),
                 "files": None if files is None else
                          [{"fd": f.fd, "path": f.path, "type": "file"} for f in files],
             }

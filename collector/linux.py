@@ -13,6 +13,7 @@ Kullanılan dosyalar:
     /proc/uptime            -> sistem ne kadar süredir açık
     /proc/<pid>/stat        -> süreç durumu, CPU süresi, thread sayısı, bellek
     /proc/<pid>/status      -> aynı bilgilerin okunabilir hali, kullanıcı (Uid)
+    /proc/<pid>/statm       -> bellek kullanımı (RSS), sayfa cinsinden
     /proc/<pid>/fd/         -> sürecin açık dosya tanımlayıcıları
     /proc/<pid>/exe         -> çalıştırılabilir dosyanın yolu (sembolik link)
     /proc/<pid>/cmdline     -> süreci başlatan komut
@@ -207,8 +208,24 @@ def _parse_stat(pid):
         "threads": int(f[17]),            # 20 thread sayısı
         "starttime": int(f[19]),          # 22 açılıştan kaç jiffy sonra başladı
         "vsize": int(f[20]),              # 23 sanal bellek (byte)
-        "rss": int(f[21]) * PAGE_SIZE,    # 24 RAM'deki sayfa sayısı -> byte
+        # 24. alan (rss) burada kullanılmıyor, RSS için _read_rss()'e bakın.
     }
+
+
+def _read_rss(pid):
+    """
+    /proc/<pid>/statm: bellek kullanımı, sayfa cinsinden tek satır:
+        boyut  resident  shared  text  lib  data  dt
+    İkinci alan (resident) RSS'tir: sürecin şu an RAM'de duran sayfaları.
+
+    Neden stat'taki 24. alan değil? Doğrulama testinde (Kali, çekirdek 6.19)
+    bazı süreçlerde stat'taki değer statm'dekinden ~0.5 MB düşük çıktı ve
+    fark her ölçümde aynıydı. Çekirdek RSS sayaçlarını hız için her CPU'da
+    ayrı tutar; olası sebep, iki dosyanın bu sayaçları farklı biçimde
+    toplaması. statm'e geçince psutil ile eşleşme %98'den %100'e çıktı.
+    Tablo ve detay aynı değeri göstersin diye ikisi de statm okur.
+    """
+    return int(_read(f"{PROC}/{pid}/statm").split()[1]) * PAGE_SIZE
 
 
 def _read_status(pid):
@@ -231,6 +248,20 @@ def _username(uid):
         except KeyError:
             _users[uid] = str(uid)
     return _users[uid]
+
+
+def _real_uid(status):
+    """
+    status dosyasındaki 'Uid:' satırında dört değer vardır:
+        gerçek (real)  etkin (effective)  kayıtlı (saved)  dosya sistemi
+    Gerçek UID süreci başlatan kullanıcıdır. Etkin UID ise yetki kontrolünde
+    kullanılandır; setuid programlarda (passwd, sudo, fusermount3) root olur.
+    Süreci kimin çalıştırdığını göstermek için gerçek UID'yi kullanıyoruz.
+
+    Not: /proc/<pid> klasörünün sahibi bu iş için güvenilir değildir: etkin
+    UID'yi gösterir, setuid gibi "dump edilemez" süreçlerde ise hep root olur.
+    """
+    return int(status["Uid"].split()[0])
 
 
 def _count_fds(pid):
@@ -291,8 +322,9 @@ def get_processes():
         new_cpu[pid] = cpu
 
         try:
-            user = _username(os.stat(f"{PROC}/{pid}").st_uid)
-        except FileNotFoundError:
+            user = _username(_real_uid(_read_status(pid)))
+            rss = _read_rss(pid)
+        except (FileNotFoundError, ProcessLookupError):
             continue
 
         result.append({
@@ -302,8 +334,8 @@ def get_processes():
             "state_name": STATES.get(s["state"], s["state"]),
             "user": user,
             "cpu": cpu,
-            "mem": round(s["rss"] / mem_total * 100, 2),
-            "rss": s["rss"],
+            "mem": round(rss / mem_total * 100, 2),
+            "rss": rss,
             "threads": s["threads"],
             "open_files": _count_fds(pid),
         })
@@ -352,6 +384,7 @@ def get_process_detail(pid):
     try:
         s = _parse_stat(pid)
         status = _read_status(pid)
+        rss = _read_rss(pid)
         cmdline = _read(f"{PROC}/{pid}/cmdline").replace("\0", " ").strip()
     except (FileNotFoundError, ProcessLookupError):
         return None
@@ -361,9 +394,9 @@ def get_process_detail(pid):
     except OSError:
         exe = None   # çekirdek thread'i veya erişim yok
 
-    uid = int(status["Uid"].split()[0])   # gerçek, etkin, kayıtlı, dosya sistemi
+    uid = _real_uid(status)
     mem_total = _read_meminfo()["MemTotal"]
-    rss = _kb(status.get("VmRSS"))        # çekirdek thread'lerinde bu satırlar yok
+    files = _list_fds(pid)
 
     return {
         "pid": pid,
@@ -381,7 +414,8 @@ def get_process_detail(pid):
         "rss": rss,
         "vms": _kb(status.get("VmSize")),
         "start_time": _boot_time() + s["starttime"] / CLK_TCK,  # Unix zamanı
-        "files": _list_fds(pid),
+        "open_files": None if files is None else len(files),
+        "files": files,
     }
 
 

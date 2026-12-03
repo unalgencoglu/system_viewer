@@ -16,8 +16,9 @@ Bu yüzden Linux'ta veriler hazır bir kütüphaneden alınmaz, doğrudan
 | Bilgi | Kaynak |
 |---|---|
 | Süreç listesi | `/proc/<pid>/` klasörleri |
-| Durum, CPU süresi (utime, stime), thread, bellek | `/proc/<pid>/stat` |
-| Kullanıcı, RSS, sanal bellek | `/proc/<pid>/status` |
+| Durum, CPU süresi (utime, stime), thread | `/proc/<pid>/stat` |
+| Kullanıcı, sanal bellek | `/proc/<pid>/status` |
+| RSS (fiziksel bellek) | `/proc/<pid>/statm` |
 | Açık dosyalar | `/proc/<pid>/fd/` |
 | Genel CPU kullanımı | `/proc/stat` |
 | Genel bellek | `/proc/meminfo` |
@@ -76,6 +77,19 @@ Sistem süreçlerini yönetmek için terminali yönetici olarak açın.
 
 Sunucu çalıştıktan sonra tarayıcıda **http://127.0.0.1:5000** adresine gidin.
 
+## Doğrulama (psutil karşılaştırması)
+
+`/proc`'tan okunan değerlerin doğru olduğunu göstermek için `validate_psutil.py`
+aynı bilgileri psutil'den de alır ve karşılaştırır: genel CPU ve bellek,
+tüm süreçlerin isim, durum, kullanıcı, RSS, thread ve açık dosya sayısı,
+CPU yakan bir alt sürecin CPU yüzdesi, süreç detayı, sinyallerle kontrol
+ve zombi süreç. psutil sadece bu testte kullanılır.
+
+```bash
+pip install psutil
+python3 validate_psutil.py
+```
+
 ## Proje yapısı
 
 ```
@@ -85,6 +99,7 @@ collector/
   linux.py      # /proc okuyan toplayıcı ve sinyalle süreç kontrolü
   windows.py    # psutil ile toplayıcı
 web_app.py      # Flask sunucusu ve API
+validate_psutil.py  # toplayıcıyı psutil ile karşılaştıran test
 templates/      # HTML şablonları
 static/         # CSS ve JavaScript
 ```
